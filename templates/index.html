@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Balanceo de Línea — RPW</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+<div class="page">
+
+  <!-- ══════════════════ HEADER ══════════════════ -->
+  <header class="header">
+    <div class="header-inner">
+      <div class="header-text">
+        <h1>Balanceo de Línea de Producción</h1>
+        <p>Asignación óptima de tareas a estaciones de trabajo</p>
+      </div>
+      <span class="badge">Algoritmo RPW</span>
+    </div>
+  </header>
+
+  <main class="main">
+
+    <!-- ══════════════════ STEP 1 — TC ══════════════════ -->
+    <section class="card">
+      <h2 class="section-title">
+        <span class="step">1</span> Tiempo de Ciclo (TC)
+      </h2>
+      <div class="field-row">
+        <label for="cycle_time">TC deseado (horas enteras):</label>
+        <input type="number" id="cycle_time" min="1" step="1" value="6" class="input-num" />
+        <span class="hint">Debe ser ≥ al tiempo máximo de tarea individual</span>
+      </div>
+    </section>
+
+    <!-- ══════════════════ STEP 2 — TASK TIMES ══════════════════ -->
+    <section class="card">
+      <h2 class="section-title">
+        <span class="step">2</span> Tiempos de las Tareas (horas enteras)
+      </h2>
+      <div class="tasks-grid" id="tasks-grid">
+        <!-- Populated by JS -->
+      </div>
+    </section>
+
+    <!-- ══════════════════ STEP 3 — PRECEDENCE ══════════════════ -->
+    <section class="card">
+      <h2 class="section-title">
+        <span class="step">3</span> Relaciones de Precedencia
+      </h2>
+      <p class="hint mb">
+        Marque la celda [Tarea&nbsp;i,&nbsp;Pred&nbsp;j] para indicar que la
+        <strong>Tarea j debe completarse ANTES de la Tarea i</strong>.
+      </p>
+      <div class="table-scroll">
+        <table class="prec-table" id="prec-table">
+          <!-- Populated by JS -->
+        </table>
+      </div>
+    </section>
+
+    <!-- ══════════════════ ACTIONS ══════════════════ -->
+    <div class="btn-row">
+      <button id="balance-btn" class="btn-primary">⚙&nbsp; Balancear Línea</button>
+      <button id="reset-btn"   class="btn-secondary">↺&nbsp; Limpiar todo</button>
+    </div>
+
+    <!-- Error box -->
+    <div id="error-box" class="error-box" style="display:none"></div>
+
+    <!-- ══════════════════ RESULTS ══════════════════ -->
+    <section id="results" class="results-section" style="display:none">
+
+      <h2 class="results-heading">Resultados del Balanceo</h2>
+
+      <!-- KPIs -->
+      <div class="kpi-row" id="kpi-row"></div>
+
+      <!-- RPW ranking -->
+      <h3 class="sub-heading">Tabla de Pesos Posicionales (RPW)</h3>
+      <p class="hint mb">Las tareas se asignan en orden descendente de RPW.</p>
+      <div class="table-scroll">
+        <table class="data-table" id="rpw-table"></table>
+      </div>
+
+      <!-- Station assignment -->
+      <h3 class="sub-heading">Asignación de Estaciones de Trabajo</h3>
+      <div class="table-scroll">
+        <table class="data-table" id="station-table"></table>
+      </div>
+
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    Ingeniería Industrial · Balanceo de Líneas · Algoritmo RPW (Ranked Positional Weight)
+  </footer>
+
+</div><!-- .page -->
+
+<!-- ══════════════════════════════════════════════
+     JAVASCRIPT
+══════════════════════════════════════════════ -->
+<script>
+  const N = 10;
+
+  /* ─── Build task-time inputs ─── */
+  (function buildTaskGrid() {
+    const grid = document.getElementById('tasks-grid');
+    for (let i = 1; i <= N; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'task-cell';
+      cell.innerHTML = `
+        <span class="task-label">Tarea ${i}</span>
+        <div class="input-wrapper">
+          <input type="number" id="t${i}" min="0" step="1" value="1"
+                 class="input-num" title="Tiempo de la tarea ${i} en horas" />
+          <span class="unit">h</span>
+        </div>
+      `;
+      grid.appendChild(cell);
+    }
+  })();
+
+  /* ─── Build precedence matrix ─── */
+  (function buildPrecMatrix() {
+    const tbl   = document.getElementById('prec-table');
+    const thead = tbl.createTHead();
+    const hRow  = thead.insertRow();
+
+    // corner cell
+    const corner = document.createElement('th');
+    corner.className = 'corner';
+    corner.innerHTML = 'Tarea ↓&nbsp;&nbsp;/&nbsp;&nbsp;Pred →';
+    hRow.appendChild(corner);
+
+    for (let j = 1; j <= N; j++) {
+      const th = document.createElement('th');
+      th.textContent = j;
+      hRow.appendChild(th);
+    }
+
+    const tbody = tbl.createTBody();
+    for (let i = 1; i <= N; i++) {
+      const row = tbody.insertRow();
+      const lbl = row.insertCell();
+      lbl.className   = 'row-label';
+      lbl.textContent = `Tarea ${i}`;
+
+      for (let j = 1; j <= N; j++) {
+        const td = row.insertCell();
+        if (i === j) {
+          td.className   = 'disabled-cell';
+          td.textContent = '—';
+        } else {
+          const cb = document.createElement('input');
+          cb.type      = 'checkbox';
+          cb.id        = `p${i}_${j}`;
+          cb.className = 'pred-cb';
+          cb.title     = `Tarea ${j} precede a Tarea ${i}`;
+          td.appendChild(cb);
+        }
+      }
+    }
+  })();
+
+  /* ─── Reset ─── */
+  document.getElementById('reset-btn').addEventListener('click', () => {
+    document.getElementById('cycle_time').value = 6;
+    for (let i = 1; i <= N; i++) document.getElementById(`t${i}`).value = 1;
+    for (let i = 1; i <= N; i++)
+      for (let j = 1; j <= N; j++)
+        if (i !== j) document.getElementById(`p${i}_${j}`).checked = false;
+
+    document.getElementById('results').style.display   = 'none';
+    document.getElementById('error-box').style.display = 'none';
+  });
+
+  /* ─── Balance ─── */
+  document.getElementById('balance-btn').addEventListener('click', async () => {
+    const payload = {
+      cycle_time: parseFloat(document.getElementById('cycle_time').value) || 0,
+    };
+
+    for (let i = 1; i <= N; i++)
+      payload[`time_${i}`] = parseFloat(document.getElementById(`t${i}`).value) || 0;
+
+    for (let i = 1; i <= N; i++) {
+      const preds = [];
+      for (let j = 1; j <= N; j++)
+        if (i !== j && document.getElementById(`p${i}_${j}`).checked) preds.push(j);
+      payload[`pred_${i}`] = preds;
+    }
+
+    hideError();
+    document.getElementById('results').style.display = 'none';
+
+    let data;
+    try {
+      const res = await fetch('/balance', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify(payload),
+      });
+      data = await res.json();
+      if (!res.ok) { showError(data.error || 'Error desconocido.'); return; }
+    } catch (e) {
+      showError('Error de conexión: ' + e.message);
+      return;
+    }
+
+    renderResults(data);
+  });
+
+  /* ─── Helpers ─── */
+  function showError(msg) {
+    const box = document.getElementById('error-box');
+    box.innerHTML = `<span class="err-icon">⚠</span> ${msg}`;
+    box.style.display = 'block';
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function hideError() {
+    document.getElementById('error-box').style.display = 'none';
+  }
+
+  /* ─── Render results ─── */
+  function renderResults(d) {
+    /* KPIs */
+    const effClass = d.efficiency >= 80 ? 'kpi-good' : d.efficiency >= 60 ? 'kpi-warn' : 'kpi-bad';
+    document.getElementById('kpi-row').innerHTML = `
+      <div class="kpi">
+        <span class="kpi-val">${d.n_stations}</span>
+        <span class="kpi-label">Estaciones de trabajo</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-val">${d.cycle_time} h</span>
+        <span class="kpi-label">Tiempo de ciclo (TC)</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-val">${d.total_work_time} h</span>
+        <span class="kpi-label">Tiempo de trabajo total</span>
+      </div>
+      <div class="kpi">
+        <span class="kpi-val">${d.total_idle_time} h</span>
+        <span class="kpi-label">Tiempo ocioso total</span>
+      </div>
+      <div class="kpi ${effClass}">
+        <span class="kpi-val">${d.efficiency}%</span>
+        <span class="kpi-label">Eficiencia de la línea</span>
+      </div>
+    `;
+
+    /* RPW table */
+    const rpwRows = d.ranked.map((t, idx) => `
+      <tr>
+        <td class="center">${idx + 1}</td>
+        <td class="center task-tag">T${t}</td>
+        <td class="center">${d.times[t]}</td>
+        <td class="center rpw-val">${d.rpw[t]}</td>
+      </tr>
+    `).join('');
+
+    document.getElementById('rpw-table').innerHTML = `
+      <thead>
+        <tr>
+          <th class="center">Orden RPW</th>
+          <th class="center">Tarea</th>
+          <th class="center">Tiempo (h)</th>
+          <th class="center">RPW</th>
+        </tr>
+      </thead>
+      <tbody>${rpwRows}</tbody>
+    `;
+
+    /* Station table */
+    const stRows = d.stations.map(s => {
+      const loadPct  = ((s.total_time / d.cycle_time) * 100).toFixed(1);
+      const idleCls  = s.idle_time === 0 ? 'idle-zero' : 'idle-pos';
+      const taskList = s.tasks.map(t => `<span class="task-tag">T${t}</span>`).join(' ');
+      return `
+        <tr>
+          <td class="center"><strong>Estación ${s.station}</strong></td>
+          <td>${taskList}</td>
+          <td class="center">${s.total_time} h</td>
+          <td class="center ${idleCls}">${s.idle_time} h</td>
+          <td class="center">
+            <div class="bar-wrap">
+              <div class="bar-fill" style="width:${loadPct}%"></div>
+              <span class="bar-label">${loadPct}%</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    document.getElementById('station-table').innerHTML = `
+      <thead>
+        <tr>
+          <th class="center">Estación</th>
+          <th>Tareas asignadas</th>
+          <th class="center">T. trabajo (h)</th>
+          <th class="center">T. ocioso (h)</th>
+          <th class="center">% Carga</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${stRows}
+        <tr class="total-row">
+          <td colspan="2"><strong>TOTALES</strong></td>
+          <td class="center"><strong>${d.total_work_time} h</strong></td>
+          <td class="center"><strong>${d.total_idle_time} h</strong></td>
+          <td class="center"><strong>${d.efficiency}%</strong></td>
+        </tr>
+      </tbody>
+    `;
+
+    const sec = document.getElementById('results');
+    sec.style.display = 'block';
+    sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+</script>
+</body>
+</html>
